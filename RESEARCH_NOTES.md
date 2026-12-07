@@ -74,3 +74,51 @@ The same `smu7_hwmgr.c` includes explicit `PP_TABLE_V0` paths for ordinary clock
 - `drivers/gpu/drm/amd/pm/amdgpu_pm.c`
 
 All listed source files are copied verbatim from the tagged upstream snapshot. This repository's source baseline has not been modified.
+
+
+## 6. Deeper V0-to-SMU upload trace: the second voltage-path blocker
+
+The V0-to-ODN initialization adapter is conceptually straightforward, but the firmware upload path exposes a second, more important gap.
+
+### V0 dependency lookup already exists
+
+Source: `drivers/gpu/drm/amd/pm/powerplay/smumgr/ci_smumgr.c`
+
+`ci_get_dependency_volt_by_clk()` walks a legacy V0 dependency table and returns the voltage for the first entry whose `clk >= requested_clock`, falling back to the last entry. The V0 record is:
+
+- `clk`
+- `v`
+
+The ordinary CI graphics-level builder calls this helper with `hwmgr->dyn_state.vddc_dependency_on_sclk`; the memory-level builder uses `hwmgr->dyn_state.vddc_dependency_on_mclk`.
+
+This is useful for constructing initial ODN defaults: for every *deduplicated* golden DPM clock, use the same clock-based lookup semantics as the existing CI code. Do not copy dependency records by raw array index, because the legacy dependency table may have a different count/order relationship from the deduplicated DPM table.
+
+### Critical finding: ODN voltage edits do not currently reach CI's SMU7 level builder
+
+The commit path in `smu7_populate_and_upload_sclk_mclk_dpm_levels()` copies edited ODN **clock** values and enabled flags into `data->dpm_table`, then calls the SMU manager callbacks:
+
+- `smum_populate_all_graphic_levels()`
+- `smum_populate_all_memory_levels()`
+
+For Hawaii/CI, those callbacks are `ci_populate_all_graphic_levels()` and `ci_populate_all_memory_levels()` in `ci_smumgr.c`.
+
+But the CI per-level builders currently obtain `MinVddc` exclusively from the original V0 tables in `hwmgr->dyn_state`:
+
+- `ci_populate_single_graphic_level()` uses `vddc_dependency_on_sclk`.
+- `ci_populate_single_memory_level()` uses `vddc_dependency_on_mclk`.
+
+They do not read `data->odn_dpm_table` or its edited `vddc` values. Consequently, simply adding V0 support to `smu7_odn_initial_default_setting()` and `smu7_check_dpm_table_updated()` would expose editable ODN voltage values in software, but the CI upload callback would regenerate the SMU graphics/memory level's `MinVddc` from the unchanged V0 table. The user voltage edit would therefore be lost before the updated level is copied to SMC RAM.
+
+### Correct direction for the next patch
+
+A real V0 ODN implementation needs both sides:
+
+1. **ODN initialization and compare:** construct the ODN SCLK/MCLK levels and dependency records from V0 tables using clock-based lookup, and compare the ODN dependency values against V0-derived defaults rather than dereferencing a V1 `hwmgr->pptable`.
+2. **CI SMC level population:** when `hwmgr->od_enabled` is true and an ODN table is valid, populate each SCLK/MCLK level's `MinVddc` from the matching ODN entry (by stable level index or exact matched clock), not from the unmodified V0 dependency table. Keep VDDCI and MVDD lookups on their existing V0 tables; ODN's current interface only edits VDDC.
+3. Preserve the existing voltage serialization: CI converts host-side `MinVddc` using `VOLTAGE_SCALE` before writing the SMU level structure. The ODN input voltage is held in mV, so the adapter must not scale it twice.
+4. Keep clock and voltage changes paired: a changed ODN clock must use the voltage attached to that same ODN level, not the voltage selected from the original VBIOS dependency table by the new clock.
+5. Check the SMC voltage-table path separately. `ci_init_smc_table()` uploads the VBIOS-derived VDDC voltage/SMIO table and selects GPIO/SVID2 control according to the detected VBIOS voltage-control mode. Per-level `MinVddc` is a requested minimum, while the actual voltage control mechanism is configured elsewhere. ODN support must not assume that every board exposes a writable voltage regulator path.
+
+### Safety and scope
+
+This source trace proves that the existing CI callback would ignore an ODN-edited VDDC value unless it is changed. It does **not** yet prove that every R9 290X board can safely program a requested voltage. The board's VBIOS voltage-control mode, voltage table, regulator interface and actual SMU firmware behavior still need validation. No patch has been applied to the driver or tested on hardware.
