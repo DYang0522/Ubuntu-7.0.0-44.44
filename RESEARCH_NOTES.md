@@ -32,7 +32,7 @@ However, these SMU7 ODN helpers directly expect that V1 software table:
 - `smu7_setup_voltage_range_from_vbios()`
 - `smu7_odn_initial_default_setting()`
 - `smu7_check_dpm_table_updated()`
-- `smu7_check_clk_voltage_valid()` has a V1-only table access for its V1 thermal-temperature path.
+- `smu7_get_thermal_temperature_range()` has a V1-only table access for its V1 thermal-temperature path.
 
 The ODN initializer accesses `table_info->vdd_dep_on_sclk` and `vdd_dep_on_mclk`, then expects V1 records with `vddc` fields. The legacy V0 dependency records in `hwmgr.h` instead contain `clk` and `v`, and live in `hwmgr->dyn_state`.
 
@@ -122,3 +122,37 @@ A real V0 ODN implementation needs both sides:
 ### Safety and scope
 
 This source trace proves that the existing CI callback would ignore an ODN-edited VDDC value unless it is changed. It does **not** yet prove that every R9 290X board can safely program a requested voltage. The board's VBIOS voltage-control mode, voltage table, regulator interface and actual SMU firmware behavior still need validation. No patch has been applied to the driver or tested on hardware.
+
+
+## 7. Confirmed commit sequence and board voltage-control selection
+
+The ODN commit is not a direct one-shot register write. `smu7_set_power_state_tasks()` performs this sequence:
+
+1. Find the requested DPM clocks.
+2. Freeze SCLK/MCLK DPM levels.
+3. Call `smu7_populate_and_upload_sclk_mclk_dpm_levels()`.
+4. Update AVFS handling. If the ODN change includes VDDC, `smu7_update_avfs()` disables AVFS rather than letting it fight the edited voltage table.
+5. Regenerate the DPM enable mask and SCLK threshold.
+6. Unfreeze SCLK/MCLK DPM and upload the enable mask.
+
+The SCLK/MCLK level structures are copied to the CI SMC RAM by `ci_populate_all_graphic_levels()` and `ci_populate_all_memory_levels()`. This confirms that the proposed ODN-aware VDDC handling belongs in the CI per-level population path: that is where the final `MinVddc` values are built before being copied to SMC RAM.
+
+### Voltage-control mode is selected from the board's ATOMBIOS data
+
+In `smu7_hwmgr.c`, the backend initialization checks the VBIOS using `atomctrl_is_voltage_controlled_by_gpio_v3()`:
+
+- `VOLTAGE_OBJ_SVID2` selects `SMU7_VOLTAGE_CONTROL_BY_SVID2`.
+- `VOLTAGE_OBJ_GPIO_LUT` selects `SMU7_VOLTAGE_CONTROL_BY_GPIO`.
+
+Then `ci_init_smc_table()` builds the SMC voltage tables. For GPIO control, the per-voltage entries get SMIO indices and masks; for SVID2, the SMIO index is zero and the SVI2/VR configuration is enabled accordingly.
+
+This establishes that the driver already has two distinct hardware voltage-control paths for CI. It does not establish which path the HIS IceQ X² Turbo board's VBIOS selects, nor that the VBIOS voltage range is safe for user-defined OverDrive. The exact board's ATOMBIOS voltage objects and voltage table must be checked before enabling write access.
+
+### Current implementation conclusion
+
+The source now shows two independent tasks that a working Hawaii ODN implementation must solve:
+
+- **Data-model adaptation:** build/compare ODN records from the V0 dependency tables instead of treating `hwmgr->pptable` as V1.
+- **Runtime propagation:** ensure edited ODN VDDC values are used to populate each CI SMC graphics/memory level's `MinVddc`, while retaining the original V0 tables for VDDCI/MVDD and other legacy requirements.
+
+The SMC voltage table and VBIOS-selected regulator interface remain a separate validation layer. No kernel changes have been applied or tested.
