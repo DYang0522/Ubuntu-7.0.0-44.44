@@ -21,15 +21,17 @@ jobs:
         run: |
           set -euxo pipefail
           sudo apt-get update
-          apt-cache policy linux-headers-7.0.0-44-generic
           sudo apt-get install -y --no-install-recommends \
             build-essential bc bison flex libelf-dev libssl-dev dwarves \
             git kmod linux-headers-7.0.0-44-generic
           KDIR=/usr/src/linux-headers-7.0.0-44-generic
           test -s "$KDIR/Module.symvers"
+          test -s "$KDIR/.config"
+          test -s "$KDIR/include/generated/autoconf.h"
+          test -s "$KDIR/include/generated/utsrelease.h"
           grep -E '^(CONFIG_DRM_AMDGPU|CONFIG_MODVERSIONS|CONFIG_MODULE_SIG)=' "$KDIR/.config"
-          test "$(grep -c '^CONFIG_DRM_AMDGPU=m$' "$KDIR/.config")" -eq 1
-          test "$(grep -c '^CONFIG_MODVERSIONS=y$' "$KDIR/.config")" -eq 1
+          grep -q '^CONFIG_DRM_AMDGPU=m$' "$KDIR/.config"
+          grep -q '^CONFIG_MODVERSIONS=y$' "$KDIR/.config"
 
       - name: Fetch the exact Ubuntu kernel source tag
         shell: bash
@@ -40,32 +42,27 @@ jobs:
             linux-source
           git -C linux-source rev-parse HEAD
 
-      - name: Prepare matching in-tree kernel build directory
+      - name: Validate the packaged prepared kernel build tree
         shell: bash
         run: |
           set -euxo pipefail
           KDIR=/usr/src/linux-headers-7.0.0-44-generic
           SRC="$GITHUB_WORKSPACE/linux-source"
-          BUILD="$RUNNER_TEMP/kernel-build"
-          mkdir -p "$BUILD"
-          cp "$KDIR/.config" "$BUILD/.config"
-          cp "$KDIR/Module.symvers" "$BUILD/Module.symvers"
-          make -C "$SRC" O="$BUILD" olddefconfig
-          make -C "$SRC" O="$BUILD" prepare modules_prepare -j"$(nproc)"
-          echo "BUILD=$BUILD" >> "$GITHUB_ENV"
+          test "$(make -s -C "$SRC" O="$KDIR" kernelrelease)" = "7.0.0-44-generic"
+          test -s "$KDIR/Module.symvers"
+          test -x "$KDIR/scripts/mod/modpost"
+          test -s "$KDIR/scripts/Makefile.modpost"
+          echo "KDIR=$KDIR" >> "$GITHUB_ENV"
           echo "SRC=$SRC" >> "$GITHUB_ENV"
-          echo "KERNELRELEASE=$(make -s -C "$SRC" O="$BUILD" kernelrelease)" >> "$GITHUB_ENV"
-          cat "$BUILD/include/config/kernel.release"
-          test "$(make -s -C "$SRC" O="$BUILD" kernelrelease)" = "7.0.0-44-generic"
 
       - name: Build only the in-tree AMDGPU composite module
         shell: bash
         run: |
           set -euxo pipefail
-          make -C "$SRC" O="$BUILD" \
+          make -C "$SRC" O="$KDIR" \
             drivers/gpu/drm/amd/amdgpu/amdgpu.ko \
             -j"$(nproc)" V=1
-          MODULE="$BUILD/drivers/gpu/drm/amd/amdgpu/amdgpu.ko"
+          MODULE="$KDIR/drivers/gpu/drm/amd/amdgpu/amdgpu.ko"
           test -s "$MODULE"
           echo "MODULE=$MODULE" >> "$GITHUB_ENV"
           modinfo "$MODULE"
@@ -75,7 +72,7 @@ jobs:
         run: |
           set -euxo pipefail
           test "$(modinfo -F vermagic "$MODULE" | awk '{print $1}')" = "7.0.0-44-generic"
-          test -s "$BUILD/Module.symvers"
+          test -s "$KDIR/Module.symvers"
           mkdir -p dist
           cp "$MODULE" dist/amdgpu.ko
           modinfo dist/amdgpu.ko > dist/modinfo.txt
