@@ -991,10 +991,14 @@ static int smu7_odn_initial_default_setting_v0(struct pp_hwmgr *hwmgr)
 		odn_dep->entries[i].vddgfx = voltage;
 	}
 
-	/* Match the already-tested +4% SCLK headroom exposed by pp_sclk_od. */
-	if (!hwmgr->platform_descriptor.overdriveLimit.engineClock)
-		hwmgr->platform_descriptor.overdriveLimit.engineClock =
-			levels->entries[dep_sclk->count - 1].clock * 104 / 100;
+	/*
+	 * HIS R9 290X restricted ODN limit: 1200 MHz core.
+	 * Clock values are in 10 kHz units (1200 MHz = 120000).
+	 */
+	if (!hwmgr->platform_descriptor.overdriveLimit.engineClock ||
+	    hwmgr->platform_descriptor.overdriveLimit.engineClock <
+		120000)
+		hwmgr->platform_descriptor.overdriveLimit.engineClock = 120000;
 
 	/*
 	 * Expose MCLK frequency levels, but retain the BIOS-derived VDDC
