@@ -86,7 +86,7 @@ jobs:
             KERNELRELEASE=7.0.0-44-generic \
             modules \
             -j"$(nproc)"
-          MODULE="$BUILD/drivers/gpu/drm/amd/amdgpu/amdgpu.ko"
+          MODULE="$SRC/drivers/gpu/drm/amd/amdgpu/amdgpu.ko"
           test -s "$MODULE"
           echo "MODULE=$MODULE" >> "$GITHUB_ENV"
           modinfo "$MODULE"
