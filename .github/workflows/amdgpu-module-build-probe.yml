@@ -27,7 +27,7 @@ jobs:
           sudo sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/ubuntu.sources
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential bc bison flex libelf-dev libssl-dev dwarves \
+            build-essential bc bison flex libelf-dev libdw-dev zlib1g-dev libssl-dev dwarves \
             dpkg-dev kmod linux-headers-7.0.0-44-generic
           KDIR=/usr/src/linux-headers-7.0.0-44-generic
           test -s "$KDIR/Module.symvers"
@@ -61,15 +61,21 @@ jobs:
           dpkg-parsechangelog -l"$SRC/debian.master/changelog" -SVersion
           test "$(dpkg-parsechangelog -l"$SRC/debian.master/changelog" -SVersion)" = "$SRCVER"
 
-      - name: Build the in-tree AMDGPU module against the packaged build tree
+      - name: Build the in-tree AMDGPU module using a writable output tree
         shell: bash
         run: |
           set -euxo pipefail
-          sudo make -C "$SRC" O="$KDIR" \
+          BUILD="$RUNNER_TEMP/kernel-build"
+          mkdir -p "$BUILD"
+          cp -a "$KDIR/." "$BUILD/"
+          test -s "$BUILD/.config"
+          test -s "$BUILD/Module.symvers"
+          test -s "$BUILD/include/generated/autoconf.h"
+          make -C "$SRC" O="$BUILD" \
             KERNELRELEASE=7.0.0-44-generic \
             drivers/gpu/drm/amd/amdgpu/amdgpu.ko \
             -j"$(nproc)"
-          MODULE="$KDIR/drivers/gpu/drm/amd/amdgpu/amdgpu.ko"
+          MODULE="$BUILD/drivers/gpu/drm/amd/amdgpu/amdgpu.ko"
           test -s "$MODULE"
           echo "MODULE=$MODULE" >> "$GITHUB_ENV"
           modinfo "$MODULE"
