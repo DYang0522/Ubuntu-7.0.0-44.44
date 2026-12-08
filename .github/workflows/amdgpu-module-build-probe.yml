@@ -9,6 +9,11 @@ on:
       - drivers/gpu/drm/amd/**
   workflow_dispatch:
 
+# Keep only the newest build for this branch; superseded builds are cancelled.
+concurrency:
+  group: amdgpu-module-build-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
