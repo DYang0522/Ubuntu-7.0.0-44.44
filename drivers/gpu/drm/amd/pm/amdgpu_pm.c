@@ -27,6 +27,8 @@
 #include "amdgpu_drv.h"
 #include "amdgpu_pm.h"
 #include "amdgpu_dpm.h"
+#include "amdgpu_smu.h"
+#include "powerplay/inc/hwmgr.h"
 #include "atom.h"
 #include <linux/pci.h>
 #include <linux/hwmon.h>
@@ -4772,6 +4774,27 @@ int amdgpu_pm_sysfs_init(struct amdgpu_device *adev)
 					       &adev->pm.pm_attr_list);
 	if (ret)
 		goto err_out0;
+
+	if (adev->pdev->device == 0x67B0 &&
+	    adev->pdev->subsystem_vendor == 0x1787 &&
+	    adev->pdev->subsystem_device == 0x2020) {
+		bool sw_smu = is_support_sw_smu(adev);
+		bool legacy_handle = adev->powerplay.pp_handle == adev;
+		bool hwmgr_od = false;
+		uint32_t hwmgr_features = 0;
+
+		if (!sw_smu && !legacy_handle && adev->powerplay.pp_handle) {
+			struct pp_hwmgr *hwmgr = adev->powerplay.pp_handle;
+
+			hwmgr_od = hwmgr->od_enabled;
+			hwmgr_features = hwmgr->feature_mask;
+		}
+
+		dev_info(adev->dev,
+			 "HIS ODN gate: sw_smu=%u legacy_handle=%u hwmgr_od=%u hwmgr_features=0x%x pp_feature=0x%x\\n",
+			 sw_smu, legacy_handle, hwmgr_od, hwmgr_features,
+			 adev->pm.pp_feature);
+	}
 
 	if (amdgpu_dpm_is_overdrive_supported(adev)) {
 		ret = amdgpu_od_set_init(adev);
