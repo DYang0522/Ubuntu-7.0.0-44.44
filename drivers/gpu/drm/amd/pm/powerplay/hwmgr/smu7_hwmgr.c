@@ -2046,6 +2046,7 @@ static int smu7_calculate_ro_range(struct pp_hwmgr *hwmgr)
  */
 static int smu7_get_evv_voltages(struct pp_hwmgr *hwmgr)
 {
+	struct amdgpu_device *adev = (struct amdgpu_device *)hwmgr->adev;
 	struct smu7_hwmgr *data = (struct smu7_hwmgr *)(hwmgr->backend);
 	uint16_t vv_id;
 	uint16_t vddc = 0;
@@ -2144,9 +2145,9 @@ static int smu7_get_evv_voltages(struct pp_hwmgr *hwmgr)
 	 * (0xFF02-0xFF08).  Do not apply a partial EVV map: an unresolved
 	 * virtual VID must never be mixed with resolved millivolt values.
 	 */
-	if (hwmgr->adev->pdev->device == 0x67B0 &&
-	    hwmgr->adev->pdev->subsystem_vendor == 0x1787 &&
-	    hwmgr->adev->pdev->subsystem_device == 0x2020) {
+	if (adev->pdev->device == 0x67B0 &&
+	    adev->pdev->subsystem_vendor == 0x1787 &&
+	    adev->pdev->subsystem_device == 0x2020) {
 		vddc_sclk_table = hwmgr->dyn_state.vddc_dependency_on_sclk;
 		if (vddc_sclk_table) {
 			for (i = 0; i < vddc_sclk_table->count; i++) {
