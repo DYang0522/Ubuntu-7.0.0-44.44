@@ -83,6 +83,7 @@ jobs:
           mkdir -p "$BUILD/drivers/gpu/drm/amd/amdgpu"
           make -C "$SRC" O="$BUILD" \
             KERNELRELEASE=7.0.0-44-generic \
+            KBUILD_EXTRA_SYMBOLS="$BUILD/Module.symvers" \
             drivers/gpu/drm/amd/amdgpu/amdgpu.ko \
             -j"$(nproc)"
           MODULE="$BUILD/drivers/gpu/drm/amd/amdgpu/amdgpu.ko"
