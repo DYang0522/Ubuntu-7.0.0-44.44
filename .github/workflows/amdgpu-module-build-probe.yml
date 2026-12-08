@@ -71,23 +71,12 @@ jobs:
           test -s "$BUILD/.config"
           test -s "$BUILD/Module.symvers"
           test -s "$BUILD/include/generated/autoconf.h"
-          python3 - <<PY
-          from pathlib import Path
-
-          build = Path("$SRC/tools/objtool/Build")
-          lines = build.read_text().splitlines()
-          kept = [line for line in lines if "klp-checksum.o" not in line]
-          if len(kept) == len(lines):
-              raise SystemExit("Expected broken optional klp-checksum.o entry was not found")
-          build.write_text("\\n".join(kept) + "\\n")
-
-          builtin = Path("$SRC/tools/objtool/builtin-klp.c")
-          lines = builtin.read_text().splitlines()
-          kept = [line for line in lines if "cmd_klp_checksum" not in line]
-          if len(kept) == len(lines):
-              raise SystemExit("Expected optional cmd_klp_checksum registration was not found")
-          builtin.write_text("\\n".join(kept) + "\\n")
-          PY
+          grep -n 'klp-checksum.o' "$SRC/tools/objtool/Build"
+          grep -n 'cmd_klp_checksum' "$SRC/tools/objtool/builtin-klp.c"
+          sed -i '/klp-checksum\\.o/d' "$SRC/tools/objtool/Build"
+          sed -i '/cmd_klp_checksum/d' "$SRC/tools/objtool/builtin-klp.c"
+          ! grep -q 'klp-checksum.o' "$SRC/tools/objtool/Build"
+          ! grep -q 'cmd_klp_checksum' "$SRC/tools/objtool/builtin-klp.c"
           make -C "$SRC" O="$BUILD" \
             KERNELRELEASE=7.0.0-44-generic \
             drivers/gpu/drm/amd/amdgpu/amdgpu.ko \
