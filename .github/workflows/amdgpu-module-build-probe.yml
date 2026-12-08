@@ -65,7 +65,7 @@ jobs:
         shell: bash
         run: |
           set -euxo pipefail
-          make -C "$SRC" O="$KDIR" \
+          sudo make -C "$SRC" O="$KDIR" \
             KERNELRELEASE=7.0.0-44-generic \
             drivers/gpu/drm/amd/amdgpu/amdgpu.ko \
             -j"$(nproc)"
