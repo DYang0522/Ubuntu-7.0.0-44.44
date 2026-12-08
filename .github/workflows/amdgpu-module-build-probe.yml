@@ -84,7 +84,6 @@ jobs:
           make -C "$SRC" O="$BUILD" \
             M="$SRC/drivers/gpu/drm/amd/amdgpu" \
             KERNELRELEASE=7.0.0-44-generic \
-            KBUILD_EXTRA_SYMBOLS="$BUILD/Module.symvers" \
             modules \
             -j"$(nproc)"
           MODULE="$BUILD/drivers/gpu/drm/amd/amdgpu/amdgpu.ko"
