@@ -73,7 +73,7 @@ jobs:
           test -s "$BUILD/include/generated/autoconf.h"
           grep -n 'klp-checksum.o' "$SRC/tools/objtool/Build"
           grep -n 'cmd_klp_checksum' "$SRC/tools/objtool/builtin-klp.c"
-          sed -i '/klp-checksum.o/d' "$SRC/tools/objtool/Build"
+          sed -i 's/klp-checksum.o //g' "$SRC/tools/objtool/Build"
           sed -i '/cmd_klp_checksum/d' "$SRC/tools/objtool/builtin-klp.c"
           ! grep -q 'klp-checksum.o' "$SRC/tools/objtool/Build"
           ! grep -q 'cmd_klp_checksum' "$SRC/tools/objtool/builtin-klp.c"
