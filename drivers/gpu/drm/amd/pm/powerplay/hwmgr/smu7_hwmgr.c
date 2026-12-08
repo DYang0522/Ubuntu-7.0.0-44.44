@@ -947,6 +947,8 @@ static int smu7_odn_initial_default_setting_v0(struct pp_hwmgr *hwmgr)
 	struct smu7_odn_dpm_table *odn_table = &data->odn_dpm_table;
 	struct phm_clock_voltage_dependency_table *dep_sclk =
 		hwmgr->dyn_state.vddc_dependency_on_sclk;
+	struct phm_clock_voltage_dependency_table *dep_mclk =
+		hwmgr->dyn_state.vddc_dependency_on_mclk;
 	struct phm_odn_clock_levels *levels =
 		&odn_table->odn_core_clock_dpm_levels;
 	struct smu7_odn_clock_voltage_dependency_table *odn_dep =
@@ -955,7 +957,9 @@ static int smu7_odn_initial_default_setting_v0(struct pp_hwmgr *hwmgr)
 
 	if (!dep_sclk || !dep_sclk->count ||
 	    dep_sclk->count > MAX_REGULAR_DPM_NUMBER ||
-	    dep_sclk->count != data->golden_dpm_table.sclk_table.count)
+	    dep_sclk->count != data->golden_dpm_table.sclk_table.count ||
+	    !dep_mclk || !dep_mclk->count ||
+	    data->golden_dpm_table.mclk_table.count > MAX_REGULAR_DPM_NUMBER)
 		return -EINVAL;
 
 	if (!odn_table->v0_sclk_defaults_valid) {
@@ -992,9 +996,47 @@ static int smu7_odn_initial_default_setting_v0(struct pp_hwmgr *hwmgr)
 		hwmgr->platform_descriptor.overdriveLimit.engineClock =
 			levels->entries[dep_sclk->count - 1].clock * 104 / 100;
 
-	/* This compatibility layer deliberately does not expose MCLK ODN. */
-	odn_table->odn_memory_clock_dpm_levels.num_of_pl = 0;
-	odn_table->vdd_dependency_on_mclk.count = 0;
+	/*
+	 * Expose MCLK frequency levels, but retain the BIOS-derived VDDC
+	 * dependency. The MCLK command's voltage field is ignored below.
+	 */
+	{
+		struct phm_odn_clock_levels *mclk_levels =
+			&odn_table->odn_memory_clock_dpm_levels;
+		struct smu7_odn_clock_voltage_dependency_table *mclk_dep =
+			&odn_table->vdd_dependency_on_mclk;
+
+		mclk_levels->num_of_pl = data->golden_dpm_table.mclk_table.count;
+		mclk_dep->count = mclk_levels->num_of_pl;
+		for (i = 0; i < mclk_levels->num_of_pl; i++) {
+			uint32_t clock =
+				data->golden_dpm_table.mclk_table.dpm_levels[i].value;
+			uint32_t voltage = dep_mclk->entries[dep_mclk->count - 1].v;
+			uint32_t j;
+
+			for (j = 0; j < dep_mclk->count; j++) {
+				if (dep_mclk->entries[j].clk >= clock) {
+					voltage = dep_mclk->entries[j].v;
+					break;
+				}
+			}
+			if (!voltage || voltage >= ATOM_VIRTUAL_VOLTAGE_ID0 ||
+			    voltage > 2000)
+				return -EINVAL;
+
+			mclk_levels->entries[i].clock = clock;
+			mclk_levels->entries[i].enabled = true;
+			mclk_levels->entries[i].vddc = voltage;
+			mclk_dep->entries[i].clk = clock;
+			mclk_dep->entries[i].vddc = voltage;
+			mclk_dep->entries[i].vddgfx = voltage;
+		}
+
+		if (!hwmgr->platform_descriptor.overdriveLimit.memoryClock)
+			hwmgr->platform_descriptor.overdriveLimit.memoryClock =
+				mclk_levels->entries[mclk_levels->num_of_pl - 1].clock *
+				120 / 100;
+	}
 
 	return 0;
 }
@@ -1129,6 +1171,13 @@ static void smu7_check_dpm_table_updated(struct pp_hwmgr *hwmgr)
 				data->need_update_smu7_dpm_table |=
 					DPMTABLE_OD_UPDATE_VDDC |
 					DPMTABLE_OD_UPDATE_SCLK;
+		}
+
+		for (i = 0; i < data->dpm_table.mclk_table.count; i++) {
+			if (odn_table->odn_memory_clock_dpm_levels.entries[i].clock !=
+			    data->dpm_table.mclk_table.dpm_levels[i].value)
+				data->need_update_smu7_dpm_table |=
+					DPMTABLE_OD_UPDATE_MCLK;
 		}
 		return;
 	}
@@ -5845,10 +5894,6 @@ static int smu7_odn_edit_dpm_table(struct pp_hwmgr *hwmgr,
 		return -EINVAL;
 	}
 
-	if (smu7_is_his_290x(hwmgr) &&
-	    type == PP_OD_EDIT_MCLK_VDDC_TABLE)
-		return -EOPNOTSUPP;
-
 	if (PP_OD_EDIT_SCLK_VDDC_TABLE == type) {
 		podn_dpm_table_in_backend = &data->odn_dpm_table.odn_core_clock_dpm_levels;
 		podn_vdd_dep_in_backend = &data->odn_dpm_table.vdd_dependency_on_sclk;
@@ -5880,6 +5925,11 @@ static int smu7_odn_edit_dpm_table(struct pp_hwmgr *hwmgr,
 		input_level = input[i];
 		input_clk = input[i+1] * 100;
 		input_vol = input[i+2];
+
+		/* MCLK frequency is adjustable; its voltage remains BIOS-controlled. */
+		if (smu7_is_his_290x(hwmgr) &&
+		    type == PP_OD_EDIT_MCLK_VDDC_TABLE)
+			input_vol = podn_vdd_dep_in_backend->entries[input_level].vddc;
 
 		if (smu7_check_clk_voltage_valid(hwmgr, type, input_clk, input_vol)) {
 			podn_dpm_table_in_backend->entries[input_level].clock = input_clk;
