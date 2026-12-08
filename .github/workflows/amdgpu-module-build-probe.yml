@@ -25,9 +25,11 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             build-essential bc bison flex libelf-dev libssl-dev dwarves \
             git kmod linux-headers-7.0.0-44-generic
-          test -s /usr/src/linux-headers-7.0.0-44-generic/Module.symvers
-          grep -E '^(CONFIG_DRM_AMDGPU|CONFIG_MODVERSIONS|CONFIG_MODULE_SIG)=' \
-            /usr/src/linux-headers-7.0.0-44-generic/.config
+          KDIR=/usr/src/linux-headers-7.0.0-44-generic
+          test -s "$KDIR/Module.symvers"
+          grep -E '^(CONFIG_DRM_AMDGPU|CONFIG_MODVERSIONS|CONFIG_MODULE_SIG)=' "$KDIR/.config"
+          test "$(grep -c '^CONFIG_DRM_AMDGPU=m$' "$KDIR/.config")" -eq 1
+          test "$(grep -c '^CONFIG_MODVERSIONS=y$' "$KDIR/.config")" -eq 1
 
       - name: Fetch the exact Ubuntu kernel source tag
         shell: bash
@@ -38,16 +40,32 @@ jobs:
             linux-source
           git -C linux-source rev-parse HEAD
 
-      - name: Build only the in-tree AMDGPU composite module
+      - name: Prepare matching in-tree kernel build directory
         shell: bash
         run: |
           set -euxo pipefail
           KDIR=/usr/src/linux-headers-7.0.0-44-generic
           SRC="$GITHUB_WORKSPACE/linux-source"
-          make -C "$KDIR" \
-            M="$SRC/drivers/gpu/drm/amd/amdgpu" \
-            modules -j"$(nproc)" V=1
-          MODULE="$SRC/drivers/gpu/drm/amd/amdgpu/amdgpu.ko"
+          BUILD="$RUNNER_TEMP/kernel-build"
+          mkdir -p "$BUILD"
+          cp "$KDIR/.config" "$BUILD/.config"
+          cp "$KDIR/Module.symvers" "$BUILD/Module.symvers"
+          make -C "$SRC" O="$BUILD" olddefconfig
+          make -C "$SRC" O="$BUILD" prepare modules_prepare -j"$(nproc)"
+          echo "BUILD=$BUILD" >> "$GITHUB_ENV"
+          echo "SRC=$SRC" >> "$GITHUB_ENV"
+          echo "KERNELRELEASE=$(make -s -C "$SRC" O="$BUILD" kernelrelease)" >> "$GITHUB_ENV"
+          cat "$BUILD/include/config/kernel.release"
+          test "$(make -s -C "$SRC" O="$BUILD" kernelrelease)" = "7.0.0-44-generic"
+
+      - name: Build only the in-tree AMDGPU composite module
+        shell: bash
+        run: |
+          set -euxo pipefail
+          make -C "$SRC" O="$BUILD" \
+            drivers/gpu/drm/amd/amdgpu/amdgpu.ko \
+            -j"$(nproc)" V=1
+          MODULE="$BUILD/drivers/gpu/drm/amd/amdgpu/amdgpu.ko"
           test -s "$MODULE"
           echo "MODULE=$MODULE" >> "$GITHUB_ENV"
           modinfo "$MODULE"
@@ -57,7 +75,7 @@ jobs:
         run: |
           set -euxo pipefail
           test "$(modinfo -F vermagic "$MODULE" | awk '{print $1}')" = "7.0.0-44-generic"
-          test -s /usr/src/linux-headers-7.0.0-44-generic/Module.symvers
+          test -s "$BUILD/Module.symvers"
           mkdir -p dist
           cp "$MODULE" dist/amdgpu.ko
           modinfo dist/amdgpu.ko > dist/modinfo.txt
@@ -65,7 +83,7 @@ jobs:
           {
             echo "target_kernel=7.0.0-44-generic"
             echo "source_tag=Ubuntu-7.0.0-44.44"
-            echo "source_commit=$(git -C linux-source rev-parse HEAD)"
+            echo "source_commit=$(git -C "$SRC" rev-parse HEAD)"
             echo "vermagic=$(modinfo -F vermagic dist/amdgpu.ko)"
             echo "signer=$(modinfo -F signer dist/amdgpu.ko)"
             echo "depends=$(modinfo -F depends dist/amdgpu.ko)"
