@@ -1,0 +1,80 @@
+name: Probe standalone amdgpu.ko rebuild
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - .github/workflows/amdgpu-module-build-probe.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    steps:
+      - name: Install exact target kernel headers and build tools
+        shell: bash
+        run: |
+          set -euxo pipefail
+          sudo apt-get update
+          apt-cache policy linux-headers-7.0.0-44-generic
+          sudo apt-get install -y --no-install-recommends \
+            build-essential bc bison flex libelf-dev libssl-dev dwarves \
+            git kmod linux-headers-7.0.0-44-generic
+          test -s /usr/src/linux-headers-7.0.0-44-generic/Module.symvers
+          grep -E '^(CONFIG_DRM_AMDGPU|CONFIG_MODVERSIONS|CONFIG_MODULE_SIG)=' \
+            /usr/src/linux-headers-7.0.0-44-generic/.config
+
+      - name: Fetch the exact Ubuntu kernel source tag
+        shell: bash
+        run: |
+          set -euxo pipefail
+          git clone --depth 1 --branch Ubuntu-7.0.0-44.44 \
+            https://git.launchpad.net/~ubuntu-kernel/ubuntu/+source/linux/+git/resolute \
+            linux-source
+          git -C linux-source rev-parse HEAD
+
+      - name: Build only the in-tree AMDGPU composite module
+        shell: bash
+        run: |
+          set -euxo pipefail
+          KDIR=/usr/src/linux-headers-7.0.0-44-generic
+          SRC="$GITHUB_WORKSPACE/linux-source"
+          make -C "$KDIR" \
+            M="$SRC/drivers/gpu/drm/amd/amdgpu" \
+            modules -j"$(nproc)" V=1
+          MODULE="$SRC/drivers/gpu/drm/amd/amdgpu/amdgpu.ko"
+          test -s "$MODULE"
+          echo "MODULE=$MODULE" >> "$GITHUB_ENV"
+          modinfo "$MODULE"
+
+      - name: Verify module ABI and package artifact
+        shell: bash
+        run: |
+          set -euxo pipefail
+          test "$(modinfo -F vermagic "$MODULE" | awk '{print $1}')" = "7.0.0-44-generic"
+          test -s /usr/src/linux-headers-7.0.0-44-generic/Module.symvers
+          mkdir -p dist
+          cp "$MODULE" dist/amdgpu.ko
+          modinfo dist/amdgpu.ko > dist/modinfo.txt
+          sha256sum dist/amdgpu.ko > dist/SHA256SUMS
+          {
+            echo "target_kernel=7.0.0-44-generic"
+            echo "source_tag=Ubuntu-7.0.0-44.44"
+            echo "source_commit=$(git -C linux-source rev-parse HEAD)"
+            echo "vermagic=$(modinfo -F vermagic dist/amdgpu.ko)"
+            echo "signer=$(modinfo -F signer dist/amdgpu.ko)"
+            echo "depends=$(modinfo -F depends dist/amdgpu.ko)"
+          } | tee dist/build-report.txt
+
+      - name: Upload the probe result
+        uses: actions/upload-artifact@v4
+        with:
+          name: amdgpu-module-probe
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14
