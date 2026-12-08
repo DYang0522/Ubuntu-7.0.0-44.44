@@ -187,6 +187,9 @@ struct smu7_odn_dpm_table {
 	uint32_t					odn_mclk_min_limit;
 	uint32_t min_vddc;
 	uint32_t max_vddc;
+	uint32_t v0_sclk_vddc_default[MAX_REGULAR_DPM_NUMBER];
+	uint32_t v0_sclk_count;
+	bool v0_sclk_defaults_valid;
 };
 
 struct profile_mode_setting {

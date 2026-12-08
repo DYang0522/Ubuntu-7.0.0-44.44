@@ -103,7 +103,20 @@ int hwmgr_early_init(struct pp_hwmgr *hwmgr)
 					 PP_ENABLE_GFX_CG_THRU_SMU |
 					 PP_GFXOFF_MASK);
 		hwmgr->pp_table_version = PP_TABLE_V0;
-		hwmgr->od_enabled = false;
+		if (adev->pdev->device == 0x67B0 &&
+		    adev->pdev->subsystem_vendor == 0x1787 &&
+		    adev->pdev->subsystem_device == 0x2020) {
+			/*
+			 * The HIS R9 290X has a validated SMU7 EVV map and
+			 * uses the V0 dependency tables. Enable only the
+			 * restricted SCLK/VDDC ODN compatibility path.
+			 */
+			hwmgr->feature_mask |= PP_OVERDRIVE_MASK;
+			adev->pm.pp_feature |= PP_OVERDRIVE_MASK;
+			hwmgr->od_enabled = true;
+		} else {
+			hwmgr->od_enabled = false;
+		}
 		switch (hwmgr->chip_id) {
 		case CHIP_BONAIRE:
 			/* R9 M380 in iMac 2015: SMU hangs when enabling MCLK DPM */

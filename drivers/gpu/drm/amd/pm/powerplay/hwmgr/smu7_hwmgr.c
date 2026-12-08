@@ -269,6 +269,16 @@ static bool smu7_voltage_control(const struct pp_hwmgr *hwmgr)
 	return (SMU7_VOLTAGE_CONTROL_NONE != data->voltage_control);
 }
 
+static bool smu7_is_his_290x(const struct pp_hwmgr *hwmgr)
+{
+	const struct amdgpu_device *adev =
+		(const struct amdgpu_device *)hwmgr->adev;
+
+	return adev->pdev->device == 0x67B0 &&
+	       adev->pdev->subsystem_vendor == 0x1787 &&
+	       adev->pdev->subsystem_device == 0x2020;
+}
+
 /**
  * smu7_enable_voltage_control - Enable voltage control
  *
@@ -931,9 +941,71 @@ static int smu7_setup_dpm_tables_v1(struct pp_hwmgr *hwmgr)
 	return 0;
 }
 
+static int smu7_odn_initial_default_setting_v0(struct pp_hwmgr *hwmgr)
+{
+	struct smu7_hwmgr *data = (struct smu7_hwmgr *)(hwmgr->backend);
+	struct smu7_odn_dpm_table *odn_table = &data->odn_dpm_table;
+	struct phm_clock_voltage_dependency_table *dep_sclk =
+		hwmgr->dyn_state.vddc_dependency_on_sclk;
+	struct phm_odn_clock_levels *levels =
+		&odn_table->odn_core_clock_dpm_levels;
+	struct smu7_odn_clock_voltage_dependency_table *odn_dep =
+		&odn_table->vdd_dependency_on_sclk;
+	uint32_t i;
+
+	if (!dep_sclk || !dep_sclk->count ||
+	    dep_sclk->count > MAX_REGULAR_DPM_NUMBER ||
+	    dep_sclk->count != data->golden_dpm_table.sclk_table.count)
+		return -EINVAL;
+
+	if (!odn_table->v0_sclk_defaults_valid) {
+		for (i = 0; i < dep_sclk->count; i++)
+			odn_table->v0_sclk_vddc_default[i] =
+				dep_sclk->entries[i].v;
+		odn_table->v0_sclk_count = dep_sclk->count;
+		odn_table->v0_sclk_defaults_valid = true;
+	}
+
+	if (odn_table->v0_sclk_count != dep_sclk->count)
+		return -EINVAL;
+
+	levels->num_of_pl = dep_sclk->count;
+	odn_dep->count = dep_sclk->count;
+	for (i = 0; i < dep_sclk->count; i++) {
+		uint32_t voltage = odn_table->v0_sclk_vddc_default[i];
+
+		if (!voltage || voltage >= ATOM_VIRTUAL_VOLTAGE_ID0 ||
+		    voltage > 2000)
+			return -EINVAL;
+
+		levels->entries[i].clock =
+			data->golden_dpm_table.sclk_table.dpm_levels[i].value;
+		levels->entries[i].enabled = true;
+		levels->entries[i].vddc = voltage;
+		odn_dep->entries[i].clk = dep_sclk->entries[i].clk;
+		odn_dep->entries[i].vddc = voltage;
+		odn_dep->entries[i].vddgfx = voltage;
+	}
+
+	/* Match the already-tested +4% SCLK headroom exposed by pp_sclk_od. */
+	if (!hwmgr->platform_descriptor.overdriveLimit.engineClock)
+		hwmgr->platform_descriptor.overdriveLimit.engineClock =
+			levels->entries[dep_sclk->count - 1].clock * 104 / 100;
+
+	/* This compatibility layer deliberately does not expose MCLK ODN. */
+	odn_table->odn_memory_clock_dpm_levels.num_of_pl = 0;
+	odn_table->vdd_dependency_on_mclk.count = 0;
+
+	return 0;
+}
+
 static int smu7_odn_initial_default_setting(struct pp_hwmgr *hwmgr)
 {
 	struct smu7_hwmgr *data = (struct smu7_hwmgr *)(hwmgr->backend);
+
+	if (hwmgr->pp_table_version == PP_TABLE_V0 &&
+	    smu7_is_his_290x(hwmgr))
+		return smu7_odn_initial_default_setting_v0(hwmgr);
 	struct smu7_odn_dpm_table *odn_table = &(data->odn_dpm_table);
 	struct phm_ppt_v1_information *table_info =
 			(struct phm_ppt_v1_information *)(hwmgr->pptable);
@@ -985,6 +1057,28 @@ static void smu7_setup_voltage_range_from_vbios(struct pp_hwmgr *hwmgr)
 	uint32_t min_vddc = 0;
 	uint32_t max_vddc = 0;
 
+	if (hwmgr->pp_table_version == PP_TABLE_V0 &&
+	    smu7_is_his_290x(hwmgr)) {
+		struct phm_clock_voltage_dependency_table *dep =
+			hwmgr->dyn_state.vddc_dependency_on_sclk;
+
+		if (!dep || !dep->count)
+			return;
+
+		min_vddc = data->min_vddc_in_pptable;
+		max_vddc = data->max_vddc_in_pptable;
+		if (!min_vddc || min_vddc > 2000 ||
+		    min_vddc > dep->entries[0].v)
+			min_vddc = dep->entries[0].v;
+		if (!max_vddc || max_vddc > 2000 ||
+		    max_vddc < dep->entries[dep->count - 1].v)
+			max_vddc = dep->entries[dep->count - 1].v;
+
+		data->odn_dpm_table.min_vddc = min_vddc;
+		data->odn_dpm_table.max_vddc = max_vddc;
+		return;
+	}
+
 	if (!table_info)
 		return;
 
@@ -1014,6 +1108,30 @@ static void smu7_check_dpm_table_updated(struct pp_hwmgr *hwmgr)
 
 	struct phm_ppt_v1_clock_voltage_dependency_table *dep_table;
 	struct phm_ppt_v1_clock_voltage_dependency_table *odn_dep_table;
+
+	if (hwmgr->pp_table_version == PP_TABLE_V0 &&
+	    smu7_is_his_290x(hwmgr)) {
+		struct phm_clock_voltage_dependency_table *dep =
+			hwmgr->dyn_state.vddc_dependency_on_sclk;
+
+		if (!dep || dep->count !=
+		    odn_table->odn_core_clock_dpm_levels.num_of_pl)
+			return;
+
+		for (i = 0; i < dep->count; i++) {
+			if (odn_table->odn_core_clock_dpm_levels.entries[i].clock !=
+			    data->dpm_table.sclk_table.dpm_levels[i].value)
+				data->need_update_smu7_dpm_table |=
+					DPMTABLE_OD_UPDATE_SCLK;
+
+			if (odn_table->vdd_dependency_on_sclk.entries[i].vddc !=
+			    dep->entries[i].v)
+				data->need_update_smu7_dpm_table |=
+					DPMTABLE_OD_UPDATE_VDDC |
+					DPMTABLE_OD_UPDATE_SCLK;
+		}
+		return;
+	}
 
 	if (table_info == NULL)
 		return;
@@ -4450,6 +4568,24 @@ static int smu7_populate_and_upload_sclk_mclk_dpm_levels(
 		}
 	}
 
+	if (hwmgr->pp_table_version == PP_TABLE_V0 &&
+	    smu7_is_his_290x(hwmgr) &&
+	    (data->need_update_smu7_dpm_table & DPMTABLE_OD_UPDATE_SCLK)) {
+		struct phm_clock_voltage_dependency_table *dep =
+			hwmgr->dyn_state.vddc_dependency_on_sclk;
+		struct smu7_odn_clock_voltage_dependency_table *odn_dep =
+			&odn_table->vdd_dependency_on_sclk;
+
+		if (!dep || dep->count != odn_dep->count ||
+		    dep->count != dpm_table->sclk_table.count)
+			return -EINVAL;
+
+		for (count = 0; count < dep->count; count++) {
+			dep->entries[count].clk = odn_dep->entries[count].clk;
+			dep->entries[count].v = odn_dep->entries[count].vddc;
+		}
+	}
+
 	if (data->need_update_smu7_dpm_table &
 			(DPMTABLE_OD_UPDATE_SCLK | DPMTABLE_UPDATE_SCLK)) {
 		result = smum_populate_all_graphic_levels(hwmgr);
@@ -5708,6 +5844,10 @@ static int smu7_odn_edit_dpm_table(struct pp_hwmgr *hwmgr,
 		pr_info("OverDrive feature not enabled\n");
 		return -EINVAL;
 	}
+
+	if (smu7_is_his_290x(hwmgr) &&
+	    type == PP_OD_EDIT_MCLK_VDDC_TABLE)
+		return -EOPNOTSUPP;
 
 	if (PP_OD_EDIT_SCLK_VDDC_TABLE == type) {
 		podn_dpm_table_in_backend = &data->odn_dpm_table.odn_core_clock_dpm_levels;
