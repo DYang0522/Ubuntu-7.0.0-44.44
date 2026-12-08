@@ -469,6 +469,73 @@ static int ci_populate_single_graphic_level(struct pp_hwmgr *hwmgr,
 	return result;
 }
 
+static int ci_sync_his_290x_smc_vddc_table(struct pp_hwmgr *hwmgr)
+{
+	struct amdgpu_device *adev = (struct amdgpu_device *)hwmgr->adev;
+	struct smu7_hwmgr *data = (struct smu7_hwmgr *)(hwmgr->backend);
+	struct ci_smumgr *smu_data = (struct ci_smumgr *)(hwmgr->smu_backend);
+	struct phm_clock_voltage_dependency_table *dep =
+		hwmgr->dyn_state.vddc_dependency_on_sclk;
+	SMU7_Discrete_DpmTable *table = &smu_data->smc_state_table;
+	uint32_t count;
+	uint32_t address;
+	int result;
+
+	/*
+	 * The HIS 290X V0 BIOS uses the same eight EVV voltage IDs for
+	 * SCLK and MCLK.  The SMC VDDC table is initially built from MCLK,
+	 * so an SCLK ODN voltage override must refresh the SVI2 voltage
+	 * table as well as GraphicsLevel.MinVddc.
+	 */
+	if (hwmgr->pp_table_version != PP_TABLE_V0 ||
+	    adev->pdev->device != 0x67B0 ||
+	    adev->pdev->subsystem_vendor != 0x1787 ||
+	    adev->pdev->subsystem_device != 0x2020 ||
+	    data->voltage_control != SMU7_VOLTAGE_CONTROL_BY_SVID2)
+		return 0;
+
+	if (!dep || !dep->count ||
+	    dep->count > SMU7_MAX_LEVELS_VDDC ||
+	    dep->count != data->vddc_voltage_table.count)
+		return -EINVAL;
+
+	for (count = 0; count < dep->count; count++)
+		data->vddc_voltage_table.entries[count].value =
+			dep->entries[count].v;
+
+	result = ci_populate_smc_vddc_table(hwmgr, table);
+	if (result)
+		return result;
+
+	/*
+	 * A manual ODN voltage is not an EVV leakage point.  Do not let the
+	 * old CAC leakage values pull its SIDD reference back to the BIOS
+	 * voltage.
+	 */
+	for (count = 0; count < dep->count; count++) {
+		if (dep->entries[count].v > 1250) {
+			table->VddcLevel[count].StdVoltageHiSidd =
+				PP_HOST_TO_SMC_US(dep->entries[count].v * VOLTAGE_SCALE);
+			table->VddcLevel[count].StdVoltageLoSidd =
+				PP_HOST_TO_SMC_US(dep->entries[count].v * VOLTAGE_SCALE);
+		}
+	}
+
+	address = smu_data->dpm_table_start +
+		offsetof(SMU7_Discrete_DpmTable, VddcLevelCount);
+	result = ci_copy_bytes_to_smc(hwmgr, address,
+			(uint8_t *)&table->VddcLevelCount,
+			sizeof(table->VddcLevelCount), SMC_RAM_END);
+	if (result)
+		return result;
+
+	address = smu_data->dpm_table_start +
+		offsetof(SMU7_Discrete_DpmTable, VddcLevel);
+	return ci_copy_bytes_to_smc(hwmgr, address,
+			(uint8_t *)table->VddcLevel,
+			sizeof(table->VddcLevel), SMC_RAM_END);
+}
+
 static int ci_populate_all_graphic_levels(struct pp_hwmgr *hwmgr)
 {
 	struct smu7_hwmgr *data = (struct smu7_hwmgr *)(hwmgr->backend);
@@ -482,6 +549,10 @@ static int ci_populate_all_graphic_levels(struct pp_hwmgr *hwmgr)
 	struct SMU7_Discrete_GraphicsLevel *levels =
 			smu_data->smc_state_table.GraphicsLevel;
 	uint32_t i;
+
+	result = ci_sync_his_290x_smc_vddc_table(hwmgr);
+	if (result)
+		return result;
 
 	for (i = 0; i < dpm_table->sclk_table.count; i++) {
 		result = ci_populate_single_graphic_level(hwmgr,
