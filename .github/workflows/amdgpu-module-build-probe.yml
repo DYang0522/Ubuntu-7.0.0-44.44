@@ -36,14 +36,17 @@ jobs:
           test -s "$KDIR/include/generated/utsrelease.h"
           grep -q '^CONFIG_DRM_AMDGPU=m$' "$KDIR/.config"
           grep -q '^CONFIG_MODVERSIONS=y$' "$KDIR/.config"
+          grep -q '7.0.0-44-generic' "$KDIR/include/generated/utsrelease.h"
           HDRVER="$(dpkg-query -W -f='${Version}' linux-headers-7.0.0-44-generic)"
           SRCVER="${HDRVER%%~*}"
           echo "KDIR=$KDIR" >> "$GITHUB_ENV"
           echo "SRCVER=$SRCVER" >> "$GITHUB_ENV"
           echo "Headers package version: $HDRVER"
           echo "Requested Ubuntu linux source version: $SRCVER"
+          cat "$KDIR/include/generated/utsrelease.h"
+          cat "$KDIR/include/config/kernel.release"
 
-      - name: Download the matching Ubuntu source package (no Git clone)
+      - name: Download the exact matching Ubuntu source package
         shell: bash
         run: |
           set -euxo pipefail
@@ -55,14 +58,15 @@ jobs:
           SRC="$(realpath "$SRC")"
           echo "SRC=$SRC" >> "$GITHUB_ENV"
           echo "Source package directory: $SRC"
-          make -s -C "$SRC" O="$KDIR" kernelrelease
-          test "$(make -s -C "$SRC" O="$KDIR" kernelrelease)" = "7.0.0-44-generic"
+          dpkg-parsechangelog -l"$SRC/debian.master/changelog" -SVersion
+          test "$(dpkg-parsechangelog -l"$SRC/debian.master/changelog" -SVersion)" = "$SRCVER"
 
-      - name: Build the in-tree AMDGPU module
+      - name: Build the in-tree AMDGPU module against the packaged build tree
         shell: bash
         run: |
           set -euxo pipefail
           make -C "$SRC" O="$KDIR" \
+            KERNELRELEASE=7.0.0-44-generic \
             drivers/gpu/drm/amd/amdgpu/amdgpu.ko \
             -j"$(nproc)"
           MODULE="$KDIR/drivers/gpu/drm/amd/amdgpu/amdgpu.ko"
@@ -82,7 +86,6 @@ jobs:
           {
             echo "target_kernel=7.0.0-44-generic"
             echo "source_package_version=$SRCVER"
-            echo "source_directory=$SRC"
             echo "vermagic=$(modinfo -F vermagic dist/amdgpu.ko)"
             echo "signer=$(modinfo -F signer dist/amdgpu.ko)"
             echo "depends=$(modinfo -F depends dist/amdgpu.ko)"
