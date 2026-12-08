@@ -562,6 +562,7 @@ int topaz_set_asic_special_caps(struct pp_hwmgr *hwmgr)
 
 int ci_set_asic_special_caps(struct pp_hwmgr *hwmgr)
 {
+	struct amdgpu_device *adev = (struct amdgpu_device *)hwmgr->adev;
 	phm_cap_unset(hwmgr->platform_descriptor.platformCaps,
 			PHM_PlatformCaps_SQRamping);
 	phm_cap_unset(hwmgr->platform_descriptor.platformCaps,
@@ -575,12 +576,12 @@ int ci_set_asic_special_caps(struct pp_hwmgr *hwmgr)
 	 * GetVoltageInfo path.  Enable EVV only for this verified board;
 	 * leave the other CIK devices on their existing voltage path.
 	 */
-	if (hwmgr->adev->pdev->device == 0x67B0 &&
-	    hwmgr->adev->pdev->subsystem_vendor == 0x1787 &&
-	    hwmgr->adev->pdev->subsystem_device == 0x2020) {
+	if (adev->pdev->device == 0x67B0 &&
+	    adev->pdev->subsystem_vendor == 0x1787 &&
+	    adev->pdev->subsystem_device == 0x2020) {
 		phm_cap_set(hwmgr->platform_descriptor.platformCaps,
 				PHM_PlatformCaps_EVV);
-		dev_info(hwmgr->adev->dev,
+		dev_info(adev->dev,
 			 "Enabling SMU7 EVV for HIS R9 290X (1787:2020)\n");
 	}
 
