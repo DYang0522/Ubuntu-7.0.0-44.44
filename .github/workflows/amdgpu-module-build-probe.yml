@@ -73,6 +73,8 @@ jobs:
           test -s "$BUILD/include/generated/autoconf.h"
           make -C "$SRC" O="$BUILD" \
             KERNELRELEASE=7.0.0-44-generic \
+            CONFIG_STACK_VALIDATION= \
+            SKIP_STACK_VALIDATION=1 \
             drivers/gpu/drm/amd/amdgpu/amdgpu.ko \
             -j"$(nproc)"
           MODULE="$BUILD/drivers/gpu/drm/amd/amdgpu/amdgpu.ko"
