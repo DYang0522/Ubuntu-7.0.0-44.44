@@ -2055,6 +2055,10 @@ static int smu7_get_evv_voltages(struct pp_hwmgr *hwmgr)
 	struct phm_ppt_v1_information *table_info =
 			(struct phm_ppt_v1_information *)hwmgr->pptable;
 	struct phm_ppt_v1_clock_voltage_dependency_table *sclk_table = NULL;
+	struct phm_clock_voltage_dependency_table *vddc_sclk_table;
+	uint32_t expected_count = 0;
+	bool evv_complete = true;
+	bool found;
 
 	if (hwmgr->chip_id == CHIP_POLARIS10 ||
 	    hwmgr->chip_id == CHIP_POLARIS11 ||
@@ -2132,6 +2136,50 @@ static int smu7_get_evv_voltages(struct pp_hwmgr *hwmgr)
 					data->vddc_leakage.count++;
 				}
 			}
+		}
+	}
+
+	/*
+	 * The HIS 1787:2020 R9 290X has seven virtual VDDC entries
+	 * (0xFF02-0xFF08).  Do not apply a partial EVV map: an unresolved
+	 * virtual VID must never be mixed with resolved millivolt values.
+	 */
+	if (hwmgr->adev->pdev->device == 0x67B0 &&
+	    hwmgr->adev->pdev->subsystem_vendor == 0x1787 &&
+	    hwmgr->adev->pdev->subsystem_device == 0x2020) {
+		vddc_sclk_table = hwmgr->dyn_state.vddc_dependency_on_sclk;
+		if (vddc_sclk_table) {
+			for (i = 0; i < vddc_sclk_table->count; i++) {
+				uint32_t voltage_id = vddc_sclk_table->entries[i].v;
+
+				if (voltage_id < ATOM_VIRTUAL_VOLTAGE_ID0 ||
+				    voltage_id >= ATOM_VIRTUAL_VOLTAGE_ID0 +
+						SMU7_MAX_LEAKAGE_COUNT)
+					continue;
+
+				expected_count++;
+				found = false;
+				for (j = 0; j < data->vddc_leakage.count; j++) {
+					if (data->vddc_leakage.leakage_id[j] == voltage_id) {
+						found = true;
+						break;
+					}
+				}
+				if (!found)
+					evv_complete = false;
+			}
+		}
+
+		pr_info("Hawaii EVV: resolved %u of %u VDDC virtual voltage IDs\n",
+			data->vddc_leakage.count, expected_count);
+		for (i = 0; i < data->vddc_leakage.count; i++)
+			pr_info("Hawaii EVV: VID 0x%04x -> %u mV\n",
+				data->vddc_leakage.leakage_id[i],
+				data->vddc_leakage.actual_voltage[i]);
+
+		if (!expected_count || !evv_complete) {
+			pr_err("Hawaii EVV: incomplete VDDC map; discarding partial results\n");
+			data->vddc_leakage.count = 0;
 		}
 	}
 
