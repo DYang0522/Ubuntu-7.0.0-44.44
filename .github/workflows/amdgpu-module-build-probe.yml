@@ -71,7 +71,7 @@ jobs:
           test -s "$BUILD/.config"
           test -s "$BUILD/Module.symvers"
           test -s "$BUILD/include/generated/autoconf.h"
-          python3 - <<'PY'
+          python3 - <<PY
           from pathlib import Path
 
           build = Path("$SRC/tools/objtool/Build")
