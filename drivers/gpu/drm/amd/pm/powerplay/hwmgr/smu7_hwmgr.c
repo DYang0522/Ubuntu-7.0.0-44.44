@@ -1118,9 +1118,12 @@ static void smu7_setup_voltage_range_from_vbios(struct pp_hwmgr *hwmgr)
 		if (!min_vddc || min_vddc > 2000 ||
 		    min_vddc > dep->entries[0].v)
 			min_vddc = dep->entries[0].v;
-		if (!max_vddc || max_vddc > 2000 ||
-		    max_vddc < dep->entries[dep->count - 1].v)
-			max_vddc = dep->entries[dep->count - 1].v;
+		/*
+		 * The HIS R9 290X V0 ODN path accepts manual core voltage
+		 * overrides up to 1500 mV. EVV-resolved BIOS defaults remain
+		 * unchanged in the dependency table until the user edits them.
+		 */
+		max_vddc = 1500;
 
 		data->odn_dpm_table.min_vddc = min_vddc;
 		data->odn_dpm_table.max_vddc = max_vddc;
