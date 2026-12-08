@@ -992,13 +992,15 @@ static int smu7_odn_initial_default_setting_v0(struct pp_hwmgr *hwmgr)
 	}
 
 	/*
-	 * HIS R9 290X restricted ODN limit: 1200 MHz core.
-	 * Clock values are in 10 kHz units (1200 MHz = 120000).
+	 * Fixed ODN limits for this exact HIS R9 290X:
+	 * SCLK 1200 MHz and MCLK 1500 MHz.
+	 * Clock values are in 10 kHz units.
+	 *
+	 * Override inherited platform defaults as well; those defaults
+	 * can otherwise expose 1500/2000 MHz despite the restricted limits.
 	 */
-	if (!hwmgr->platform_descriptor.overdriveLimit.engineClock ||
-	    hwmgr->platform_descriptor.overdriveLimit.engineClock <
-		120000)
-		hwmgr->platform_descriptor.overdriveLimit.engineClock = 120000;
+	hwmgr->platform_descriptor.overdriveLimit.engineClock = 120000;
+	hwmgr->platform_descriptor.overdriveLimit.memoryClock = 150000;
 
 	/*
 	 * Expose MCLK frequency levels, but retain the BIOS-derived VDDC
