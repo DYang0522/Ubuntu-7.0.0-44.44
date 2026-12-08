@@ -77,9 +77,8 @@ jobs:
           sed -i '/cmd_klp_checksum/d' "$SRC/tools/objtool/builtin-klp.c"
           ! grep -q 'klp-checksum.o' "$SRC/tools/objtool/Build"
           ! grep -q 'cmd_klp_checksum' "$SRC/tools/objtool/builtin-klp.c"
-          if [ ! -d "$BUILD/drivers/gpu/drm/amd/amdgpu" ]; then
-            mkdir -p "$BUILD/drivers/gpu/drm/amd/amdgpu"
-          fi
+          rm -rf "$BUILD/drivers/gpu/drm/amd/amdgpu"
+          mkdir -p "$BUILD/drivers/gpu/drm/amd/amdgpu"
           make -C "$SRC" O="$BUILD" \
             KERNELRELEASE=7.0.0-44-generic \
             drivers/gpu/drm/amd/amdgpu/amdgpu.ko \
