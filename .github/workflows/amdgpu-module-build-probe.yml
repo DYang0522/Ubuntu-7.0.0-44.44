@@ -33,14 +33,22 @@ jobs:
           grep -q '^CONFIG_DRM_AMDGPU=m$' "$KDIR/.config"
           grep -q '^CONFIG_MODVERSIONS=y$' "$KDIR/.config"
 
-      - name: Fetch the exact Ubuntu kernel source tag
+      - name: Fetch and verify the exact Ubuntu kernel source tag
         shell: bash
         run: |
           set -euxo pipefail
-          git clone --depth 1 --branch Ubuntu-7.0.0-44.44 \
-            https://git.launchpad.net/~ubuntu-kernel/ubuntu/+source/linux/+git/resolute \
-            linux-source
-          git -C linux-source rev-parse HEAD
+          git init linux-source
+          git -C linux-source remote add origin \
+            https://git.launchpad.net/~ubuntu-kernel/ubuntu/+source/linux/+git/resolute
+          git -C linux-source fetch --no-tags origin \
+            refs/tags/Ubuntu-7.0.0-44.44:refs/tags/Ubuntu-7.0.0-44.44
+          TAG_COMMIT="$(git -C linux-source rev-parse 'refs/tags/Ubuntu-7.0.0-44.44^{commit}')"
+          echo "Ubuntu source tag commit: $TAG_COMMIT"
+          git -C linux-source checkout --detach "$TAG_COMMIT"
+          test "$(git -C linux-source rev-parse HEAD)" = "$TAG_COMMIT"
+          echo "SOURCE_COMMIT=$TAG_COMMIT" >> "$GITHUB_ENV"
+          make -s -C linux-source kernelrelease
+          git -C linux-source show -s --format=fuller HEAD
 
       - name: Validate the packaged prepared kernel build tree
         shell: bash
