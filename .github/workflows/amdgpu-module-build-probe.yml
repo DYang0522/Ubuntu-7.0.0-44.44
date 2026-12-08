@@ -60,6 +60,10 @@ jobs:
           echo "Source package directory: $SRC"
           dpkg-parsechangelog -l"$SRC/debian.master/changelog" -SVersion
           test "$(dpkg-parsechangelog -l"$SRC/debian.master/changelog" -SVersion)" = "$SRCVER"
+          # Overlay the actual AMDGPU PowerPlay sources from this fork onto the exact Ubuntu source package.
+          cp -a "$GITHUB_WORKSPACE/drivers/gpu/drm/amd/." "$SRC/drivers/gpu/drm/amd/"
+          test -s "$SRC/drivers/gpu/drm/amd/pm/powerplay/hwmgr/smu7_hwmgr.c"
+          cmp -s "$GITHUB_WORKSPACE/drivers/gpu/drm/amd/pm/powerplay/hwmgr/smu7_hwmgr.c" "$SRC/drivers/gpu/drm/amd/pm/powerplay/hwmgr/smu7_hwmgr.c"
 
       - name: Build the in-tree AMDGPU module using a writable output tree
         shell: bash
@@ -95,6 +99,9 @@ jobs:
         shell: bash
         run: |
           set -euxo pipefail
+          test "$(modinfo -F vermagic "$MODULE" | awk '{print $1}')" = "7.0.0-44-generic"
+          # Remove debug sections before packaging; keep the loadable module and ABI metadata intact.
+          strip --strip-debug "$MODULE"
           test "$(modinfo -F vermagic "$MODULE" | awk '{print $1}')" = "7.0.0-44-generic"
           mkdir -p dist
           cp "$MODULE" dist/amdgpu.ko
